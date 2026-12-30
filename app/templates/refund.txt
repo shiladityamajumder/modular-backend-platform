@@ -1,0 +1,3 @@
+Your money for {{ title }} is on its way back. Banks usually need a few days.
+
+The download link no longer works.

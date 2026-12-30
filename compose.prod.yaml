@@ -1,0 +1,86 @@
+# One production server with automatic HTTPS. See docs/deployment.md.
+#   docker compose -f compose.prod.yaml up --build -d
+
+name: file-shop-production
+
+x-app: &app
+  build:
+    context: .
+    target: production
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://app:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/app
+    REDIS_URL: redis://redis:6379/0
+    PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+    STORAGE_FOLDER: /files
+    # Trust X-Forwarded-For from Caddy, which is on the internal network.
+    FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+  volumes: ["files:/files"] # empty with S3
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      app: { condition: service_healthy }
+    restart: unless-stopped
+
+  migrate: # runs once per deployment, before the new version starts
+    <<: *app
+    command: alembic upgrade head
+    healthcheck: { disable: true }
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  app:
+    <<: *app
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: python -m app.worker
+    healthcheck: { disable: true }
+    stop_grace_period: 120s # let running jobs finish
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis: # rate limits only, so nothing needs to survive a restart
+    image: redis:8-alpine
+    command: redis-server --save "" --maxmemory 64mb --maxmemory-policy volatile-ttl
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  db:
+  caddy:
+  files:

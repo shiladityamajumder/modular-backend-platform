@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { version: "0.14.0", enable-cache: true }
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check --output-format github .
+      - run: uv run mypy
+      - name: Modules do not know their providers
+        run: uv run lint-imports
+      - run: uv audit --locked --no-dev
+
+  test:
+    runs-on: ubuntu-latest
+    env:
+      TEST_STRIPE_URL: http://127.0.0.1:12111
+      TEST_S3_URL: http://127.0.0.1:7070
+      TEST_MAIL_URL: http://127.0.0.1:8025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { version: "0.14.0", enable-cache: true }
+      - run: uv sync --locked
+      - run: docker compose --profile test up -d --wait db redis mail stripe s3
+      - run: uv run pytest -n auto --cov
+      - name: The migrations match the models, and can be undone
+        run: uv run alembic upgrade head && uv run alembic check && uv run alembic downgrade base
+
+  chaos:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose --env-file docker/test/test.env
+    steps:
+      - uses: actions/checkout@v7
+      - run: $COMPOSE up --build -d
+      - name: Sell files while everything breaks, then count the money
+        run: python3 -u docker/test/chaos.py
+      - if: failure()
+        run: $COMPOSE logs --no-color --tail 200

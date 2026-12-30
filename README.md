@@ -1,448 +1,161 @@
+# Modular backend platform
 
-<p align="center">
-  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/python/python-original.svg" width="60" style="margin-right:15px;" />
-  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/fastapi/fastapi-original.svg" width="60" style="margin-right:15px;" />
-  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/postgresql/postgresql-original.svg" width="60" style="margin-right:15px;" />
-  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/redis/redis-original.svg" width="60" style="margin-right:15px;" />
-  <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/docker/docker-original.svg" width="60" />
-</p>
+[![CI](https://github.com/shiladityamajumder/modular-backend-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/shiladityamajumder/modular-backend-platform/actions/workflows/ci.yml)
+![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
+![Coverage](https://img.shields.io/badge/coverage-98%25-brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-<h1 align="center">Scalable Modular Backend Architecture</h1>
+A platform where people sell files: books, templates, photos. Buyers pay and get a download link, sellers see their balance and can give money back. Payments, storage and email come from **providers that you can exchange with one setting**, without touching the business code.
 
-<p align="center">
-A production-grade backend platform built using <strong>FastAPI</strong>, designed with 
-<strong>clean architecture</strong>, <strong>domain-driven modularity</strong>, and 
-<strong>infrastructure abstraction</strong> at its core.
-</p>
+**The test that matters:** 300 people buy at the same time, while the application, the worker and the database are killed again and again. The payment company fails one request in five, and sends its messages twice, late or never.
 
-<p align="center">
-Engineered for <strong>scale</strong>, <strong>clarity</strong>, and <strong>long-term maintainability</strong>.
-</p>
-
----
-
-## 🚀 Overview
-
-This system is designed to support **high-scale, production workloads** with:
-
-* Versioned APIs for backward compatibility
-* Strong domain separation via modular architecture
-* Pluggable infrastructure (DB, cache, messaging, payments)
-* Async task processing via queues
-* Centralized logging, middleware, and security
-
-The goal is to provide a **clean, scalable foundation** that grows with both **product complexity** and **team size**.
-
----
-
-## 🏛️ Architecture Philosophy
-
-This codebase follows:
-
-* **Clean Architecture**
-* **Separation of Concerns**
-* **Dependency Injection**
-* **Feature-based Modular Design**
-
-### Layer Overview
-
-| Layer              | Responsibility                                    |
-| ------------------ | ------------------------------------------------- |
-| **API Layer**      | HTTP routing, request/response handling           |
-| **Modules**        | Domain-specific business logic                    |
-| **Core**           | Shared system logic (auth, middleware, utils)     |
-| **Infrastructure** | External systems (DB, cache, messaging, payments) |
-| **Bootstrap**      | Application wiring and dependency registration    |
-
----
-
-## 📂 Project Structure (Detailed)
-
-```id="root-tree"
-└── 📁app
+```
+killed the app
+killed the worker
+killed the db
+killed the app
+…
+300 buyers: 30 left, 180 bought, 90 got their money back.
+Meanwhile: 11 kills, 94 repeated requests.
+  the payment company holds   3598.20
+  our ledger says             3598.20
+  second payments or refunds  0
+  buyers without their file   0
+  changes without a webhook   53, found by asking
+  emails that came twice      1
+Correct: every cent and every file is where it belongs.
 ```
 
----
+[This test](docker/test/chaos.py) runs on GitHub for every change.
 
-### 🚀 `main.py`
+![The shop with three products](docs/images/shop.png)
 
-* Application entrypoint
-* Initializes FastAPI instance
-* Registers:
+## Try it
 
-  * Routers
-  * Middleware
-  * Exception handlers
-  * Dependency providers
+You need Docker, and no account anywhere.
 
----
-
-## 🌐 API Layer
-
-```id="api-tree"
-└── 📁api
-    └── 📁v1
-    └── 📁v2
+```bash
+git clone https://github.com/shiladityamajumder/modular-backend-platform.git
+cd modular-backend-platform
+docker compose up --build
 ```
 
-### Purpose:
+| | |
+|---|---|
+| Shop | http://localhost:8000 |
+| Sell | Log in with `seller@example.com` and `demo-password` |
+| Emails, with the download links | http://localhost:8025 |
+| API documentation | http://localhost:8000/docs |
 
-Handles **all HTTP interactions**. This layer is intentionally thin.
+If a port is taken, set another one, as in [.env.example](.env.example).
 
-#### `router.py`
+## Exchangeable providers
 
-* Root router combining all API versions
+| | Try it with | Use it with |
+|---|---|---|
+| **Payments** | a demo with its own payment page | Stripe, Razorpay |
+| **Files** | a folder | Amazon S3 and compatible services |
+| **Email** | Mailpit | any SMTP server, SendGrid |
 
-#### `v1/`
+- **One contract for all.** Every provider passes [the same tests](tests/test_providers.py): lost answers, repeated requests, forged webhooks, outages, failed refunds.
+- **Changing is safe with money in flight.** Each purchase remembers which company has its money. After a move from Stripe to Razorpay, old purchases are still refunded through Stripe.
+- **The modules cannot cheat.** [CI refuses](pyproject.toml) any import of a concrete provider in business code.
 
-* Stable API version
-* Backward-compatible endpoints
+## How a purchase works
 
-#### `v2/`
-
-* Evolution layer for breaking changes
-
----
-
-## ⚙️ Bootstrap Layer
-
-```id="bootstrap-tree"
-└── 📁bootstrap
+```mermaid
+sequenceDiagram
+    actor Buyer
+    participant API
+    participant DB as PostgreSQL
+    participant Pay as Payment provider
+    participant Worker
+    Buyer->>API: buy
+    API->>DB: save the purchase
+    API->>Pay: create a payment page
+    API-->>Buyer: go there
+    Buyer->>Pay: pay
+    Pay->>API: webhook: paid
+    API->>DB: paid + ledger + email job, in one transaction
+    Worker->>DB: take the job
+    Worker->>Buyer: email with the download link
 ```
 
-### Purpose:
+Each of these steps can fail or happen twice:
 
-Responsible for **application initialization and wiring**
+| What goes wrong | What happens |
+|---|---|
+| The buyer clicks twice, or repeats after an error | An `Idempotency-Key` leads to the same purchase and the same payment page |
+| The payment company does the work, but its answer gets lost | The repeated request has the same key, so it finds the first result |
+| A webhook arrives ten times, or in the wrong order | The purchase is locked, and only changes if its state allows it |
+| A webhook never arrives | The worker asks the payment company |
+| Somebody forges a webhook, or sends an old one again | The signature and its time are checked |
+| The amount is not the price | Nothing is delivered, and a person has to look |
+| The money arrives after the purchase has expired | It counts, and the buyer gets the file |
+| The process dies in the middle | Everything that belongs together is saved together, or not at all |
+| Somebody refunds on the website of the payment company | The ledger follows, and the download stops working |
 
-#### `providers.py`
+## The ledger
 
-* Central dependency injection container
+![The seller's page with balance, products and sales](docs/images/seller.png)
 
-#### `register_modules.py`
+The balance is not a number that somebody updates. It is the sum of a double-entry ledger, in which every sale and refund adds up to zero. PostgreSQL itself refuses entries that do not add up, and any change to old ones, even if the code has a mistake.
 
-* Dynamically loads all modules
-* Enables plug-and-play module system
+## Structure
 
----
-
-## ⚙️ Configuration Layer
-
-```id="config-tree"
-└── 📁config
+```
+app/
+├── modules/
+│   ├── accounts/     sellers and their sessions
+│   ├── catalog/      products and files
+│   ├── ledger/       double-entry bookkeeping
+│   └── purchases/    buying, webhooks, refunds, downloads
+├── providers/
+│   ├── payments/     base, demo, stripe, razorpay
+│   ├── storage/      base, local, s3
+│   └── email/        base, smtp, sendgrid
+├── jobs.py           a job queue in PostgreSQL
+├── worker.py         runs the jobs
+└── …                 settings, database, errors, logs, metrics, limits
+web/                  the page, without a framework or a build step
 ```
 
-### Purpose:
+## Also included
 
-Centralized configuration management
+- **Security:** Argon2 passwords, sessions that end on the server, `HttpOnly` cookies, a strict content security policy, rate limits, and containers without root and with a read-only file system.
+- **Files:** uploads and downloads go directly to the storage, with signed addresses for one file and one size.
+- **Operation:** automatic HTTPS, migrations before each start, health checks, structured logs, Prometheus metrics, and [what to do when something fails](docs/deployment.md#monitoring).
+- **Quality:** strict types, generated requests for every endpoint, and requests to Stripe checked against [Stripe's own mock server](https://github.com/stripe/stripe-mock).
 
-#### `settings.py`
+## Problems I found on the way
 
-* Environment-driven configuration
+| Problem | Solution |
+|---|---|
+| While the database was restarting, some requests got "server error" instead of "try again", because PostgreSQL has several codes for being away | All of them are recognised. The chaos test found this, and now fails if it happens again |
+| After an outage, lost webhooks were found too slowly: 20 every 15 seconds | The worker now continues until none is left |
+| A failed bank transfer would have left a purchase open forever, because Stripe only reports it in a message that I had ignored | The purchase expires, with a test |
+| Alembic silently left out a foreign key between two tables that need each other | Added by hand, and `alembic check` runs in CI |
+| The script for the example data said "already there" when it had really failed | It only accepts the case it expects, and has a test |
 
-#### `constants.py`
+## Limits
 
-* Global constants
+Sellers are not paid out automatically, and taxes and partial refunds are not covered. Stripe, Razorpay and SendGrid have not been used with real accounts yet, so try their test mode before you go live. [More about this](docs/architecture.md#what-it-does-not-do).
 
-#### `modules.py`
+## Guides
 
-* Module registry configuration
+| Guide | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | Why it is built this way |
+| [Development](docs/development.md) | Daily commands, tests, adding a provider or a module |
+| [Configuration](docs/configuration.md) | Every setting, and how to set up Stripe, Razorpay and S3 |
+| [Deployment](docs/deployment.md) | A server, backups, monitoring, and what to do when something fails |
 
-#### `providers.py`
+## Author
 
-* Interface → implementation mappings
+**Shiladitya Majumder**: [LinkedIn](https://www.linkedin.com/in/shiladitya-majumder/) · [Medium](https://shiladityamajumder.medium.com/) · [GitHub](https://github.com/shiladityamajumder) · [Email](mailto:shiladityamajumder07@gmail.com)
 
----
+## License
 
-## 🧠 Core Layer
-
-```id="core-tree"
-└── 📁core
-```
-
-### Purpose:
-
-Framework-agnostic shared logic used across modules
-
----
-
-### 🔐 `dependencies/`
-
-* `auth.py` → Authentication guards
-* `db.py` → Database session injection
-* `permissions.py` → RBAC enforcement
-
----
-
-### ❗ `exceptions/`
-
-* `base.py` → Custom exception classes
-* `handlers.py` → Global exception handlers
-
----
-
-### 📜 `logging/`
-
-* `logger.py` → Structured logging setup
-
----
-
-### 🔄 `middleware/`
-
-* `request.py` → Request tracing/logging
-* `response.py` → Response standardization
-
----
-
-### 📦 `schemas/`
-
-* `base.py` → Base schema definitions
-* `response.py` → Standard API response format
-
----
-
-### 🔐 `security/`
-
-* `hashing.py` → Password hashing
-* `jwt.py` → Token generation & validation
-
----
-
-### 🛠 `utils/`
-
-* `datetime.py` → Date utilities
-* `pagination.py` → Pagination helpers
-
----
-
-## 🧱 Infrastructure Layer
-
-```id="infra-tree"
-└── 📁infra
-```
-
-### Purpose:
-
-Encapsulates all **external system interactions**
-
----
-
-### 💾 `db/`
-
-* `base.py` → ORM base models
-* `session.py` → DB session lifecycle
-
----
-
-### ⚡ `cache/`
-
-* `redis.py` → Redis integration
-
----
-
-### 📡 `events/`
-
-* `dispatcher.py` → Event publishing
-* `handlers.py` → Event consumers
-
----
-
-### 📨 `messaging/`
-
-#### 📁 email/
-
-* `base.py` → Email interface
-* `sendgrid.py` → SendGrid implementation
-* `smtp.py` → SMTP fallback
-
-#### 📁 sms/
-
-* `base.py` → SMS interface
-* `twilio.py` → Twilio implementation
-
----
-
-### 💳 `payments/`
-
-* `base.py` → Payment abstraction
-* `razorpay.py` → Razorpay integration
-* `stripe.py` → Stripe integration
-
----
-
-### 🧵 `queue/`
-
-* `celery_app.py` → Celery configuration
-
----
-
-### 📦 `storage/`
-
-* `base.py` → Storage interface
-* `local.py` → Local storage
-* `s3.py` → AWS S3 integration
-
----
-
-## 🧩 Modules Layer (Domain-Driven Design)
-
-```id="modules-tree"
-└── 📁modules
-```
-
-Each module is **self-contained** and follows:
-
-```id="module-flow"
-models → repository → service → routes → schemas
-```
-
----
-
-### 🔐 `auth/`
-
-* Authentication & authorization
-* JWT lifecycle management
-
----
-
-### 👤 `users/`
-
-* User domain logic
-* CRUD operations
-
----
-
-### 💳 `payments/`
-
-* Payment workflows
-* Webhook handling
-
----
-
-### 🔔 `notifications/`
-
-* Event-driven notifications
-* Dispatcher-based design
-
----
-
-### 📁 `files/`
-
-* File upload/download
-* Storage abstraction usage
-
----
-
-## 🧪 Testing
-
-```id="tests-tree"
-└── 📁tests
-```
-
-### Structure:
-
-* `unit/` → Isolated business logic testing
-* `integration/` → API + DB + infra validation
-
----
-
-## 🔥 Key Design Decisions
-
-### ✅ Modular Architecture
-
-Each domain is isolated → enables parallel team development
-
-### ✅ Dependency Injection
-
-Loose coupling and easy testability
-
-### ✅ Infrastructure Abstraction
-
-Swap Redis, S3, Stripe without touching business logic
-
-### ✅ Versioned APIs
-
-Supports backward compatibility at scale
-
-### ✅ Clean Service Layer
-
-Business logic is framework-independent
-
----
-
-## 🛠️ Tech Stack
-
-| Layer     | Technology |
-| --------- | ---------- |
-| API       | FastAPI    |
-| Language  | Python     |
-| Cache     | Redis      |
-| Queue     | Celery     |
-| Database  | PostgreSQL |
-| Storage   | S3         |
-| Container | Docker     |
-
----
-
-## ⚡ Local Development
-
-```bash id="setup"
-git clone <repo>
-cd project
-
-python -m venv venv
-source venv/bin/activate
-
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-### Start Dependencies
-
-```bash id="docker"
-docker-compose up -d
-```
-
-### Run Server
-
-```bash id="run"
-uvicorn app.main:app --reload
-```
-
----
-
-## 🧪 Testing
-
-```bash id="test"
-pytest
-```
-
----
-
-## 🚀 Production Capabilities
-
-* Horizontally scalable architecture
-* Async background processing
-* Pluggable infrastructure layer
-* Clean module boundaries
-* High developer onboarding speed
-
----
-
-## 🤝 Contributing Guidelines
-
-* Follow module boundaries strictly
-* Keep business logic inside services
-* Avoid DB logic in routes
-* Write tests for all new features
-
----
-
-## 📄 License
-
-MIT License
-
----
-
-<p align="center">
-  <strong>Built for scale. Designed for clarity. Engineered for growth.</strong>
-</p>
+[MIT](LICENSE) © [Shiladitya Majumder](https://github.com/shiladityamajumder)

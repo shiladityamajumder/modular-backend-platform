@@ -1,0 +1,31 @@
+# Changes compose.prod.yaml for testing. See test.env for the commands.
+
+name: file-shop-test # keeps its data apart from the real stack
+
+services:
+  migrate:
+    env_file: !override docker/test/test.env
+  app:
+    env_file: !override docker/test/test.env
+    depends_on:
+      stripe: { condition: service_started }
+  worker:
+    env_file: !override docker/test/test.env
+
+  mail: # catches every email
+    image: axllent/mailpit:v1.35.1
+    environment: { MP_MAX_MESSAGES: 10000 }
+    ports: ["127.0.0.1:${MAIL_PORT:-8025}:8025"]
+
+  stripe: # answers like the real one, but badly
+    build:
+      context: .
+      target: production
+    command: python /test/stripe.py
+    healthcheck: { disable: true }
+    init: true
+    environment: { PYTHONPATH: /app, ENVIRONMENT: test }
+    ports: ["127.0.0.1:${STRIPE_PORT:-8080}:8080"]
+    volumes:
+      - ./docker/test/stripe.py:/test/stripe.py:ro
+      - ./tests/fakes.py:/app/tests/fakes.py:ro

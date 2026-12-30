@@ -1,0 +1,6 @@
+Thank you for buying {{ title }}.
+
+Download it here:
+{{ link }}
+
+The link keeps working, so you can use it again. Anyone who has it can download the file.

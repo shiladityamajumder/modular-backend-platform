@@ -1,0 +1,112 @@
+[project]
+name = "modular-backend-platform"
+version = "1.0.0"
+requires-python = ">=3.14"
+dependencies = [
+    "aiosmtplib>=5.1.5",
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "asyncpg>=0.32.0",
+    "boto3>=1.42",
+    "fastapi>=0.170.4",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "prometheus-client>=0.27.0",
+    "pydantic-settings>=2.16.4",
+    "pydantic[email]>=2.14.4",
+    "python-multipart>=0.0.37",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "structlog>=26.1.0",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]>=1.42",
+    "import-linter>=2.18",
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.17.8",
+    "schemathesis>=4.36.5",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "UP", "B", "A", "ASYNC", "C4", "DTZ", "LOG", "N", "PERF", "PIE", "PT",
+    "RET", "RUF", "S", "SIM", "T20", "TID",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"docker/*" = ["S", "T201"]
+"app/seed.py" = ["T201"]
+"app/errors.py" = ["S101"] # assert narrows the exception type for mypy
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["app"]
+plugins = ["pydantic.mypy"]
+
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "A module only uses the ones below it"
+type = "layers"
+layers = ["purchases", "catalog", "accounts | ledger"]
+containers = ["app.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Modules do not know which provider they use"
+type = "forbidden"
+source_modules = ["app.modules"]
+forbidden_modules = [
+    "app.providers.payments.demo",
+    "app.providers.payments.stripe",
+    "app.providers.payments.razorpay",
+    "app.providers.storage.local",
+    "app.providers.storage.s3",
+    "app.providers.email.smtp",
+    "app.providers.email.sendgrid",
+]
+allow_indirect_imports = true # through app.providers, which chooses
+
+[[tool.importlinter.contracts]]
+name = "Providers know nothing about the business"
+type = "forbidden"
+source_modules = ["app.providers"]
+forbidden_modules = ["app.modules"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+addopts = ["--strict-markers", "--strict-config", "-ra", "--dist", "loadgroup"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+concurrency = ["greenlet", "thread"]
+omit = ["app/worker.py"] # docker/test/chaos.py runs it
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 90

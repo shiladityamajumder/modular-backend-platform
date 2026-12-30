@@ -1,0 +1,22 @@
+# Caddy gets and renews the HTTPS certificate by itself. It also replaces any
+# X-Forwarded-* headers sent by clients, which the app relies on.
+{$DOMAIN} {
+	encode zstd gzip
+
+	@small not path /files/*
+	request_body @small {
+		max_size 1MB
+	}
+
+	header Strict-Transport-Security max-age=31536000
+
+	# For probes and Prometheus inside the network only.
+	@internal path /metrics /metrics/* /health/*
+	respond @internal 404
+
+	# Looks up all app containers, so `--scale app=4` needs no change here.
+	reverse_proxy {
+		dynamic a app 8000
+		lb_try_duration 5s
+	}
+}
